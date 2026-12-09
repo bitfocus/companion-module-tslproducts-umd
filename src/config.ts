@@ -24,7 +24,7 @@ export function GetConfigFields(): SomeCompanionConfigField[] {
 			id: 'host',
 			label: 'Target IP',
 			width: 6,
-			regex: Regex.IP,
+			regex: Regex.IPV4,
 		},
 		{
 			type: 'number',
