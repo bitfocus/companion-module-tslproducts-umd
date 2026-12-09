@@ -9,13 +9,22 @@
 - Set message only (using last sent values)
 - Set multiple tallies
 - Supports variables to show the last set values for each address (tally1-4 and message)
+- Addresses 0 to 126
+- Messages of up to 16 characters. The protocol allows only plain ASCII, so any other character is sent as `?`
 
 ## Version 4.0 (UDP only)
 
 - Set Tally left and right including RED/GREEN/AMBER
+- Addresses 0 to 126
+- Messages as for 3.1: up to 16 characters, with `?` for anything outside plain ASCII
 
 ## Version 5.0 (UDP and TCP)
 
 - Set Tally left, right and text RED/GREEN/AMBER/OFF
 - Address Screen and Index
 - Set Display Brightness
+- Messages in any language: text that isn't plain ASCII is sent as Unicode
+
+## Repeat interval
+
+With **Enable Repeat Interval** on, the last packet sent is sent again at the chosen interval until another is sent, the **Stop repeating last sent packet** action runs, or the setting is turned off.
