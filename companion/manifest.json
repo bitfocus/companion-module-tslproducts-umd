@@ -1,4 +1,6 @@
 {
+	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+	"type": "connection",
 	"id": "tslproducts-umd",
 	"name": "tslproducts-umd",
 	"shortname": "tsl-umd",
@@ -30,7 +32,7 @@
 		"type": "node26",
 		"api": "nodejs-ipc",
 		"apiVersion": "0.0.0",
-		"entrypoint": "../index.js"
+		"entrypoint": "../dist/main.js"
 	},
 	"manufacturer": "TSL Products",
 	"products": ["UMD protocol"],
