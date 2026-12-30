@@ -24,6 +24,7 @@
 - Address Screen and Index
 - Set Display Brightness
 - Messages in any language: text that isn't plain ASCII is sent as Unicode
+- TCP uses one connection. It opens when a message is sent, and closes after 10 seconds without another
 
 ## Repeat interval
 
