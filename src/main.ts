@@ -1,6 +1,6 @@
-import { InstanceBase, InstanceStatus, UDPHelper, type SomeCompanionConfigField } from '@companion-module/base'
+import { InstanceBase, InstanceStatus, UDPHelper } from '@companion-module/base'
 import net from 'node:net'
-import { GetConfigFields, type ModuleConfig } from './config.js'
+import { ConfigFields, type ModuleConfig } from './config.js'
 import { UpdateActions, type ActionSchema } from './actions.js'
 import { UpdateVariableDefinitions, UpdateVariableValues, type VariablesSchema } from './variables.js'
 import { UpgradeScripts } from './upgrades.js'
@@ -20,7 +20,7 @@ export type TallyState = {
 	message: string
 }
 
-export { UpgradeScripts }
+export { ConfigFields, UpgradeScripts }
 
 export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	config!: ModuleConfig // Set in init()
@@ -59,10 +59,6 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		UpdateVariableDefinitions(this)
 		UpdateVariableValues(this)
 		this.#openUdp()
-	}
-
-	getConfigFields(): SomeCompanionConfigField[] {
-		return GetConfigFields()
 	}
 
 	/** The configured host and port, or undefined if either is unusable */
