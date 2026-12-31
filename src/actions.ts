@@ -223,7 +223,7 @@ function sendV5(self: ModuleInstance, transport: V5Transport, opt: V5Options): v
 	if (transport === 'udp') {
 		self.sendPacket(packet)
 	} else {
-		self.sendTcp(packet)
+		self.sendTcp(`${opt.screen}:${opt.address}`, packet)
 	}
 }
 

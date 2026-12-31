@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest'
 import dgram from 'node:dgram'
 import net from 'node:net'
-import { EventEmitter, once } from 'node:events'
+import { once } from 'node:events'
 import { InstanceStatus, UDPHelper } from '@companion-module/base'
 import ModuleInstance from '../main.js'
-import { TCP_TIMEOUT_MS } from '../tsl.js'
 import { ActionId, type ActionSchema } from '../actions.js'
 import type { ModuleConfig } from '../config.js'
 import { runAction } from './fixtures.js'
@@ -109,9 +108,7 @@ describe('sending', () => {
 		await once(server, 'listening')
 		const received = new Promise<Buffer>((resolve) => {
 			server.on('connection', (socket) => {
-				const chunks: Buffer[] = []
-				socket.on('data', (chunk: Buffer) => chunks.push(chunk))
-				socket.on('close', () => resolve(Buffer.concat(chunks)))
+				socket.once('data', resolve)
 			})
 		})
 		try {
@@ -140,79 +137,76 @@ describe('sending', () => {
 	)
 })
 
-/** A TCP socket that connects, fails or hangs only when a test says so */
-class FakeSocket extends EventEmitter {
-	onTimeout: (() => void) | undefined
-	timeoutMs: number | undefined
-	setTimeout = vi.fn((ms: number, callback: () => void) => {
-		this.timeoutMs = ms
-		this.onTimeout = callback
-		return this
-	})
-	end = vi.fn<(data: Buffer, callback: () => void) => this>(() => this)
-	destroy = vi.fn(() => {
-		this.emit('close')
-		return this
-	})
-}
-
-describe('TCP connections', () => {
-	let sockets: FakeSocket[]
+describe('TCP connection', () => {
+	/** A TCP server on localhost, counting its connections and collecting what they send */
+	async function tcpServer() {
+		const sockets: net.Socket[] = []
+		const chunks: Buffer[] = []
+		const server = net.createServer((socket) => {
+			sockets.push(socket)
+			socket.on('data', (chunk: Buffer) => chunks.push(chunk))
+			socket.on('error', () => {})
+		})
+		server.listen(0, '127.0.0.1')
+		await once(server, 'listening')
+		return {
+			port: (server.address() as net.AddressInfo).port,
+			sockets,
+			text: () => Buffer.concat(chunks).toString('latin1'),
+			close: () => {
+				for (const socket of sockets) socket.destroy()
+				server.close()
+			},
+		}
+	}
+	let server: Awaited<ReturnType<typeof tcpServer>>
 
 	beforeEach(async () => {
-		sockets = []
-		vi.spyOn(net, 'connect').mockImplementation((() => {
-			const socket = new FakeSocket()
-			sockets.push(socket)
-			return socket
-		}) as unknown as typeof net.connect)
-		await start({ port: 40001 })
+		server = await tcpServer()
+	})
+	afterEach(() => server.close())
+
+	it('is not opened until a TCP action runs', async () => {
+		const connect = vi.spyOn(net, 'connect')
+		await start({ port: server.port })
+		await run(ActionId.TallyV5UDP, V5)
+		expect(connect).not.toHaveBeenCalled()
 	})
 
-	it('writes the packet once connected, then closes', async () => {
+	it('is shared by every TCP action, and by repeats', async () => {
+		await start({ port: server.port, enableRepeatInterval: true, repeatInterval: 20 })
 		await run(ActionId.TallyV5TCP, V5)
-		const [socket] = sockets
-		expect(socket.end).not.toHaveBeenCalled()
-
-		socket.emit('connect')
-		expect(socket.end).toHaveBeenCalledWith(expect.any(Buffer), expect.any(Function))
-		expect(socket.destroy).not.toHaveBeenCalled()
-		// Closed once the write has flushed
-		socket.end.mock.calls[0][1]()
-		expect(socket.destroy).toHaveBeenCalled()
+		await run(ActionId.TallyV5TCP, { ...V5, address: 5, message: 'CAM 5' })
+		await vi.waitFor(() => expect(server.text().split('CAM 5').length).toBeGreaterThan(3))
+		expect(server.text()).toContain('CAM 4')
+		expect(server.sockets).toHaveLength(1)
 	})
 
-	it('drops a send that takes too long, and says so', async () => {
+	it.each([
+		['a config change', async () => instance.configUpdated({ ...CONFIG, port: 40002 })],
+		['destroy', async () => instance.destroy()],
+	])('is closed by %s', async (_name, teardown) => {
+		await start({ port: server.port })
 		await run(ActionId.TallyV5TCP, V5)
-		const [socket] = sockets
-		expect(socket.timeoutMs).toBe(TCP_TIMEOUT_MS)
-
-		socket.onTimeout?.()
-		expect(socket.destroy).toHaveBeenCalled()
-		expect(instance.log).toHaveBeenCalledWith('warn', expect.stringContaining('timed out'))
+		await vi.waitFor(() => expect(server.text()).toContain('CAM 4'))
+		const closed = once(server.sockets[0], 'close')
+		await teardown()
+		await closed
 	})
 
-	it('logs a failed send as a warning', async () => {
-		await run(ActionId.TallyV5TCP, V5)
-		sockets[0].emit('error', new Error('connect ECONNREFUSED'))
-		expect(instance.log).toHaveBeenCalledWith('warn', expect.stringContaining('ECONNREFUSED'))
-	})
-
-	it('closes connections still open on a config change, and on destroy', async () => {
-		await run(ActionId.TallyV5TCP, V5)
-		await instance.configUpdated({ ...CONFIG, port: 40002 })
-		expect(sockets[0].destroy).toHaveBeenCalledTimes(1)
-
-		await run(ActionId.TallyV5TCP, V5)
-		await instance.destroy()
-		expect(sockets[1].destroy).toHaveBeenCalledTimes(1)
-	})
-
-	it('forgets a connection once it closes', async () => {
-		await run(ActionId.TallyV5TCP, V5)
-		sockets[0].emit('close')
-		await instance.destroy()
-		expect(sockets[0].destroy).not.toHaveBeenCalled()
+	it('goes to the new target after a config change', async () => {
+		const second = await tcpServer()
+		try {
+			await start({ port: server.port })
+			await run(ActionId.TallyV5TCP, V5)
+			await vi.waitFor(() => expect(server.text()).toContain('CAM 4'))
+			await instance.configUpdated({ ...CONFIG, port: second.port })
+			await run(ActionId.TallyV5TCP, V5)
+			await vi.waitFor(() => expect(second.text()).toContain('CAM 4'))
+			expect(server.sockets).toHaveLength(1)
+		} finally {
+			second.close()
+		}
 	})
 })
 

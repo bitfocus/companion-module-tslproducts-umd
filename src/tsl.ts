@@ -242,9 +242,6 @@ function dleStx(packet: Buffer): Buffer {
 
 export type V5Transport = 'udp' | 'tcp'
 
-/** How long a 5.0 TCP send may take to connect and write before it is dropped */
-export const TCP_TIMEOUT_MS = 5000
-
 /** Whether to wrap a 5.0 packet in DLE/STX. By default TCP is wrapped and UDP is not, as the spec has it */
 export function v5Wrap(sequence: Sequence, transport: V5Transport): boolean {
 	switch (sequence) {

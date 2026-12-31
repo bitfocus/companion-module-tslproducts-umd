@@ -139,7 +139,7 @@ describe('5.0 actions', () => {
 	it('V5 TCP sends over TCP', async () => {
 		const { self, run } = fakeInstance()
 		await run(ActionId.TallyV5TCP, options)
-		expect(self.sendTcp).toHaveBeenCalledWith(v5Packet(display, true))
+		expect(self.sendTcp).toHaveBeenCalledWith(`${display.screen}:${display.index}`, v5Packet(display, true))
 		expect(self.sendPacket).not.toHaveBeenCalled()
 	})
 
@@ -148,7 +148,7 @@ describe('5.0 actions', () => {
 		await run(ActionId.TallyV5UDP, { ...options, sequence: 'default' })
 		await run(ActionId.TallyV5TCP, { ...options, sequence: 'default' })
 		expect(self.sendPacket).toHaveBeenCalledWith(v5Packet(display, false))
-		expect(self.sendTcp).toHaveBeenCalledWith(v5Packet(display, true))
+		expect(self.sendTcp).toHaveBeenCalledWith(`${display.screen}:${display.index}`, v5Packet(display, true))
 	})
 
 	it.each([{ address: 65536 }, { screen: -1 }, { brightness: 4 }, { address: 2.5 }])(

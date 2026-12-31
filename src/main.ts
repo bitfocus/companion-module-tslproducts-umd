@@ -1,10 +1,10 @@
-import { InstanceBase, InstanceStatus, UDPHelper, type SomeCompanionConfigField } from '@companion-module/base'
-import net from 'node:net'
-import { GetConfigFields, type ModuleConfig } from './config.js'
+import { InstanceBase, InstanceStatus, UDPHelper } from '@companion-module/base'
+import { ConfigFields, type ModuleConfig } from './config.js'
 import { UpdateActions, type ActionSchema } from './actions.js'
 import { UpdateVariableDefinitions, UpdateVariableValues, type VariablesSchema } from './variables.js'
 import { UpgradeScripts } from './upgrades.js'
-import { TCP_TIMEOUT_MS, type Tallies } from './tsl.js'
+import type { Tallies } from './tsl.js'
+import { TcpSender } from './tcp.js'
 
 export type ModuleTypes = {
 	config: ModuleConfig
@@ -20,7 +20,7 @@ export type TallyState = {
 	message: string
 }
 
-export { UpgradeScripts }
+export { ConfigFields, UpgradeScripts }
 
 export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	config!: ModuleConfig // Set in init()
@@ -29,8 +29,8 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 	readonly tallies = new Map<number, TallyState>()
 
 	#udp: UDPHelper | undefined
-	/** TCP connections still open, so teardown can close them */
-	readonly #tcpSockets = new Set<net.Socket>()
+	/** Made by the first TCP send, so a connection that only uses UDP never opens one */
+	#tcp: TcpSender | undefined
 	#repeatTimer: NodeJS.Timeout | undefined
 
 	constructor(internal: unknown) {
@@ -59,10 +59,6 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		UpdateVariableDefinitions(this)
 		UpdateVariableValues(this)
 		this.#openUdp()
-	}
-
-	getConfigFields(): SomeCompanionConfigField[] {
-		return GetConfigFields()
 	}
 
 	/** The configured host and port, or undefined if either is unusable */
@@ -135,13 +131,17 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 		})
 	}
 
-	/** Sends a packet over a TCP connection of its own, closed once the packet is written */
-	sendTcp(packet: Buffer): void {
+	/**
+	 * Sends a packet over the instance's TCP connection, opening it if need be. While it opens, only the newest packet
+	 * for each display is kept.
+	 */
+	sendTcp(display: string, packet: Buffer): void {
 		const target = this.#target()
 		if (!target) {
 			this.log('warn', 'Not sent: no target IP and port')
 			return
 		}
+		const tcp = (this.#tcp ??= new TcpSender(target.host, target.port, (message) => this.log('warn', message)))
 		let first = true
 		this.#sendAndRepeat(() => {
 			this.log(
@@ -149,27 +149,13 @@ export default class ModuleInstance extends InstanceBase<ModuleTypes> {
 				`${first ? 'sending' : 'resending'} ${packet.toString('hex')} to ${target.host}:${target.port} over TCP`,
 			)
 			first = false
-			this.#connectAndSend(target.host, target.port, packet)
+			tcp.send(display, packet)
 		})
-	}
-
-	#connectAndSend(host: string, port: number, packet: Buffer): void {
-		const socket = net.connect({ host, port })
-		this.#tcpSockets.add(socket)
-		// A host that doesn't answer would otherwise hold the socket for the OS connect timeout, a minute or more,
-		// and the repeat interval opens another every time it fires
-		socket.setTimeout(TCP_TIMEOUT_MS, () => {
-			this.log('warn', `TCP send to ${host}:${port} timed out`)
-			socket.destroy()
-		})
-		socket.on('connect', () => socket.end(packet, () => socket.destroy()))
-		socket.on('error', (err) => this.log('warn', `TCP send to ${host}:${port} failed: ${err.message}`))
-		socket.on('close', () => this.#tcpSockets.delete(socket))
 	}
 
 	#closeTcp(): void {
-		for (const socket of this.#tcpSockets) socket.destroy()
-		this.#tcpSockets.clear()
+		this.#tcp?.destroy()
+		this.#tcp = undefined
 	}
 
 	/** Records the 3.1 state last sent to an address, and shows it in the variables */
